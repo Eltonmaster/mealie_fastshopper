@@ -5,6 +5,7 @@ import androidx.lifecycle.viewModelScope
 import io.github.eltonmaster.fastshopper.data.AutoClearDelay
 import io.github.eltonmaster.fastshopper.data.ItemFormat
 import io.github.eltonmaster.fastshopper.data.MealieRepository
+import io.github.eltonmaster.fastshopper.data.SettingsStore
 import io.github.eltonmaster.fastshopper.data.db.ItemEntity
 import io.github.eltonmaster.fastshopper.data.db.LabelOrderEntity
 import io.github.eltonmaster.fastshopper.data.db.ListEntity
@@ -53,6 +54,16 @@ data class ShoppingListUiState(
     val isEmpty: Boolean get() = sections.isEmpty() && checked.isEmpty()
 }
 
+/** What swiping an open item to the right does. */
+enum class SwipeToCheck {
+    /** Nothing: turned off in Settings, or the settings are still loading. */
+    OFF,
+
+    /** Explains the gesture instead of checking, until the explanation was answered once. */
+    EXPLAIN,
+    ON,
+}
+
 private data class Content(
     val items: List<ItemEntity>,
     val labels: List<LabelOrderEntity>,
@@ -69,6 +80,7 @@ private data class SyncStatus(
 class ShoppingListViewModel(
     private val listId: String,
     private val repository: MealieRepository,
+    private val settingsStore: SettingsStore,
 ) : ViewModel() {
     private val status = MutableStateFlow(SyncStatus())
     private val checkedExpanded = MutableStateFlow(false)
@@ -103,6 +115,15 @@ class ShoppingListViewModel(
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), ShoppingListUiState())
 
+    val swipeToCheck: StateFlow<SwipeToCheck> =
+        combine(settingsStore.swipeToCheck, settingsStore.swipeHintDone) { on, explained ->
+            when {
+                !on -> SwipeToCheck.OFF
+                !explained -> SwipeToCheck.EXPLAIN
+                else -> SwipeToCheck.ON
+            }
+        }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), SwipeToCheck.OFF)
+
     init {
         viewModelScope.launch { if (state.value.lists.isEmpty()) repository.shoppingLists() }
     }
@@ -129,6 +150,26 @@ class ShoppingListViewModel(
 
     fun toggle(item: RowItem) {
         viewModelScope.launch { repository.setChecked(item.id, !item.checked) }
+    }
+
+    /** Checks an item off, whatever its state is now, so a repeated swipe can't uncheck it. */
+    fun check(itemId: String, onChecked: () -> Unit) {
+        viewModelScope.launch {
+            repository.setChecked(itemId, true)
+            onChecked()
+        }
+    }
+
+    fun undoCheck(itemId: String) {
+        viewModelScope.launch { repository.setChecked(itemId, false) }
+    }
+
+    /** The explanation of the right swipe was answered: keep the gesture, or turn it off. */
+    fun answerSwipeHint(keep: Boolean) {
+        viewModelScope.launch {
+            if (!keep) settingsStore.setSwipeToCheck(false)
+            settingsStore.setSwipeHintDone()
+        }
     }
 
     fun changeQuantity(item: RowItem, delta: Int) {
