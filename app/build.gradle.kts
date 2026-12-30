@@ -60,6 +60,10 @@ android {
         htmlReport = true
         xmlReport = true
     }
+    testOptions {
+        // Robolectric runs Compose and Room tests on the JVM, so no emulator is needed.
+        unitTests.isIncludeAndroidResources = true
+    }
     buildFeatures {
         compose = true
         buildConfig = true
@@ -90,6 +94,11 @@ dependencies {
     implementation(libs.reorderable)
     debugImplementation(libs.androidx.compose.ui.tooling)
     testImplementation(libs.junit)
+    testImplementation(platform(libs.androidx.compose.bom))
+    testImplementation(libs.robolectric)
+    testImplementation(libs.androidx.test.core)
+    testImplementation(libs.androidx.compose.ui.test.junit4)
+    debugImplementation(libs.androidx.compose.ui.test.manifest)
 }
 
 kotlin {
