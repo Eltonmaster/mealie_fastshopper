@@ -96,16 +96,19 @@ fun ShoppingListScreen(
     onSwitchList: (String) -> Unit,
     viewModel: ShoppingListViewModel = viewModel(
         key = "list-$listId",
-        factory = appViewModelFactory { ShoppingListViewModel(listId, it.repository) },
+        factory = appViewModelFactory { ShoppingListViewModel(listId, it.repository, it.settingsStore) },
     ),
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
+    val swipeToCheck by viewModel.swipeToCheck.collectAsStateWithLifecycle()
     val snackbar = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
     var switcherOpen by remember { mutableStateOf(false) }
     var showAdd by rememberSaveable { mutableStateOf(false) }
     var editItemId by rememberSaveable { mutableStateOf<String?>(null) }
     var editSession by rememberSaveable { mutableIntStateOf(0) }
+    // The item whose first right swipe is being explained.
+    var swipeHintItemId by rememberSaveable { mutableStateOf<String?>(null) }
     val stepper = rememberStepperState()
     val haptics = LocalHapticFeedback.current
 
@@ -150,22 +153,35 @@ fun ShoppingListScreen(
         }
     }
 
+    val showUndoSnackbar: (String, () -> Unit) -> Unit = { message, onUndo ->
+        scope.launch {
+            snackbar.currentSnackbarData?.dismiss()
+            val result = snackbar.showSnackbar(
+                message = message,
+                actionLabel = "Undo",
+                duration = SnackbarDuration.Short,
+            )
+            if (result == SnackbarResult.ActionPerformed) onUndo()
+        }
+    }
     val onDelete: (RowItem) -> Unit = { item ->
         viewModel.delete(item.id) {
-            scope.launch {
-                snackbar.currentSnackbarData?.dismiss()
-                val result = snackbar.showSnackbar(
-                    message = "Deleted ${item.title}",
-                    actionLabel = "Undo",
-                    duration = SnackbarDuration.Short,
-                )
-                if (result == SnackbarResult.ActionPerformed) {
-                    viewModel.undoDelete(item.id) {
-                        scope.launch { snackbar.showSnackbar("Already deleted on the server") }
-                    }
+            showUndoSnackbar("Deleted ${item.title}") {
+                viewModel.undoDelete(item.id) {
+                    scope.launch { snackbar.showSnackbar("Already deleted on the server") }
                 }
             }
         }
+    }
+    val onCheck: (RowItem) -> Unit = { item ->
+        viewModel.check(item.id) {
+            showUndoSnackbar("Checked ${item.title}") { viewModel.undoCheck(item.id) }
+        }
+    }
+    val onSwipeCheck: ((RowItem) -> Unit)? = when (swipeToCheck) {
+        SwipeToCheck.OFF -> null
+        SwipeToCheck.EXPLAIN -> ({ item -> swipeHintItemId = item.id })
+        SwipeToCheck.ON -> onCheck
     }
 
     Scaffold(
@@ -271,6 +287,22 @@ fun ShoppingListScreen(
                 onMessage = { msg -> scope.launch { snackbar.showSnackbar(msg) } },
             )
         }
+        swipeHintItemId?.let { id ->
+            SwipeHintDialog(
+                onGotIt = {
+                    swipeHintItemId = null
+                    viewModel.answerSwipeHint(keep = true)
+                    // Someone else may have checked or deleted it while the dialog was open.
+                    state.sections.firstNotNullOfOrNull { section -> section.items.find { it.id == id } }
+                        ?.let(onCheck)
+                },
+                onTurnOff = {
+                    swipeHintItemId = null
+                    viewModel.answerSwipeHint(keep = false)
+                },
+                onDismiss = { swipeHintItemId = null },
+            )
+        }
         Column(Modifier.fillMaxSize().padding(padding)) {
             SyncBanner(pendingCount = state.pendingCount, error = state.error)
             if (reordering) ReorderBanner()
@@ -331,6 +363,7 @@ fun ShoppingListScreen(
                                             onToggle = { viewModel.toggle(item) },
                                             onEdit = { onEdit(item) },
                                             onDelete = { onDelete(item) },
+                                            onSwipeCheck = onSwipeCheck?.let { check -> { check(item) } },
                                             stepper = stepper,
                                             onStep = { delta -> viewModel.changeQuantity(item, delta) },
                                             dragHandle = handle,

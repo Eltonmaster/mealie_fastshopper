@@ -25,6 +25,13 @@ class SettingsViewModel(private val settingsStore: SettingsStore) : ViewModel() 
         viewModelScope.launch { settingsStore.setAutoClearDelay(delay) }
     }
 
+    val swipeToCheck: StateFlow<Boolean?> = settingsStore.swipeToCheck
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
+
+    fun setSwipeToCheck(enabled: Boolean) {
+        viewModelScope.launch { settingsStore.setSwipeToCheck(enabled) }
+    }
+
     val notifyChanges: StateFlow<Boolean?> = settingsStore.notifyChanges
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
 

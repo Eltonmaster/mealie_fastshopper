@@ -1,9 +1,8 @@
 package io.github.eltonmaster.fastshopper.ui.list
 
-import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -18,42 +17,60 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.DragHandle
 import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material3.Checkbox
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.SwipeToDismissBox
+import androidx.compose.material3.SwipeToDismissBoxState
 import androidx.compose.material3.SwipeToDismissBoxValue
 import androidx.compose.material3.Text
-import androidx.compose.material3.rememberSwipeToDismissBoxState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalViewConfiguration
+import androidx.compose.ui.platform.ViewConfiguration
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.onLongClick
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
 import io.github.eltonmaster.fastshopper.data.QuantityStep
 import io.github.eltonmaster.fastshopper.data.RemoteChanges
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 /** How long the +/− buttons stay after the last tap. */
 private const val STEPPER_HIDE_MS = 4_000L
+
+/** How far a row must be swiped to count, as a share of its width. */
+private const val SWIPE_THRESHOLD = 0.4f
+
+/** How long a swiped row stays away before it slides back, if it wasn't removed by then. */
+private const val SWIPE_RETURN_MS = 300L
 
 /**
  * Which row currently shows its +/− buttons. Tapping an item's amount opens them for that item
@@ -95,56 +112,108 @@ fun rememberStepperState(): StepperState {
 }
 
 /**
- * Swipe left deletes. [onStep] is null for rows that get no stepper (checked items).
- * [dragHandle] is set while reordering: the row then shows a drag handle and ignores taps and swipes.
+ * Swipe left deletes, swipe right checks an open item off if [onSwipeCheck] is set. [onStep] is
+ * null for rows that get no stepper (checked items). [dragHandle] is set while reordering: the row
+ * then shows a drag handle and ignores taps and swipes.
  */
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SwipeableRow(
     item: RowItem,
     onToggle: () -> Unit,
     onEdit: () -> Unit,
     onDelete: () -> Unit,
+    onSwipeCheck: (() -> Unit)? = null,
     stepper: StepperState? = null,
     onStep: ((Int) -> Unit)? = null,
     dragHandle: Modifier? = null,
 ) {
-    val dismissState = rememberSwipeToDismissBoxState(
-        confirmValueChange = { value ->
-            if (value == SwipeToDismissBoxValue.EndToStart) {
-                onDelete()
-                true
-            } else {
-                false
+    val reordering = dragHandle != null
+    // Not saveable: a deleted item brought back by Undo would come back swiped away.
+    val swipeState = remember(item.id) {
+        SwipeToDismissBoxState(
+            initialValue = SwipeToDismissBoxValue.Settled,
+            positionalThreshold = { width -> width * SWIPE_THRESHOLD },
+        )
+    }
+    val scope = rememberCoroutineScope()
+    val currentOnDelete by rememberUpdatedState(onDelete)
+    val currentOnSwipeCheck by rememberUpdatedState(onSwipeCheck)
+    // Has to stay the same lambda: SwipeToDismissBox calls a new one again for the same swipe.
+    val onDismiss: (SwipeToDismissBoxValue) -> Unit = remember(swipeState) {
+        { direction ->
+            when (direction) {
+                SwipeToDismissBoxValue.StartToEnd -> currentOnSwipeCheck?.invoke()
+                SwipeToDismissBoxValue.EndToStart -> currentOnDelete()
+                SwipeToDismissBoxValue.Settled -> Unit
             }
-        },
-    )
-    SwipeToDismissBox(
-        state = dismissState,
-        enableDismissFromStartToEnd = false,
-        enableDismissFromEndToStart = dragHandle == null,
-        backgroundContent = {
-            Box(
-                Modifier
-                    .fillMaxSize()
-                    .background(MaterialTheme.colorScheme.errorContainer)
-                    .padding(horizontal = 24.dp),
-                contentAlignment = Alignment.CenterEnd,
-            ) {
-                Icon(
-                    Icons.Filled.Delete,
-                    contentDescription = "Delete",
-                    tint = MaterialTheme.colorScheme.onErrorContainer,
-                )
+            // Usually the row is gone by then; if not (first-time hint, failed delete), show it again.
+            scope.launch {
+                delay(SWIPE_RETURN_MS)
+                swipeState.reset()
             }
-        },
-    ) {
-        ItemRow(item, onToggle, onEdit, stepper, onStep, dragHandle)
+        }
+    }
+    val viewConfiguration = LocalViewConfiguration.current
+    val distanceOnly = remember(viewConfiguration) { DistanceOnlySwipes(viewConfiguration) }
+    CompositionLocalProvider(LocalViewConfiguration provides distanceOnly) {
+        SwipeToDismissBox(
+            state = swipeState,
+            enableDismissFromStartToEnd = onSwipeCheck != null && !item.checked && !reordering,
+            enableDismissFromEndToStart = !reordering,
+            onDismiss = onDismiss,
+            backgroundContent = { SwipeBackground(swipeState.dismissDirection) },
+        ) {
+            ItemRow(item, onToggle, onEdit, stepper, onStep, dragHandle)
+        }
     }
 }
 
-/** Tap checks the item off, long press opens it for editing, tapping the amount shows +/−. */
-@OptIn(ExperimentalFoundationApi::class)
+/**
+ * SwipeToDismissBox completes a swipe on any release faster than 125 dp/s, however short, so a
+ * sloppy scroll could check or delete an item. Capping the measured speed leaves only the distance.
+ */
+private class DistanceOnlySwipes(base: ViewConfiguration) : ViewConfiguration by base {
+    override val maximumFlingVelocity: Float get() = 1f
+}
+
+@Composable
+private fun SwipeBackground(direction: SwipeToDismissBoxValue) {
+    when (direction) {
+        SwipeToDismissBoxValue.StartToEnd -> SwipeAction(
+            icon = Icons.Filled.Check,
+            description = "Check off",
+            color = MaterialTheme.colorScheme.primaryContainer,
+            tint = MaterialTheme.colorScheme.onPrimaryContainer,
+            alignment = Alignment.CenterStart,
+        )
+        SwipeToDismissBoxValue.EndToStart -> SwipeAction(
+            icon = Icons.Filled.Delete,
+            description = "Delete",
+            color = MaterialTheme.colorScheme.errorContainer,
+            tint = MaterialTheme.colorScheme.onErrorContainer,
+            alignment = Alignment.CenterEnd,
+        )
+        SwipeToDismissBoxValue.Settled -> Unit
+    }
+}
+
+@Composable
+private fun SwipeAction(icon: ImageVector, description: String, color: Color, tint: Color, alignment: Alignment) {
+    Box(
+        Modifier
+            .fillMaxSize()
+            .background(color)
+            .padding(horizontal = 24.dp),
+        contentAlignment = alignment,
+    ) {
+        Icon(icon, contentDescription = description, tint = tint)
+    }
+}
+
+/**
+ * Only the checkbox checks the item off, so scrolling can't do it by accident. Long press opens the
+ * item for editing, tapping the amount shows +/−.
+ */
 @Composable
 fun ItemRow(
     item: RowItem,
@@ -156,6 +225,13 @@ fun ItemRow(
 ) {
     val haptics = LocalHapticFeedback.current
     val reordering = dragHandle != null
+    val currentOnEdit by rememberUpdatedState(onEdit)
+    val edit = remember(haptics) {
+        {
+            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+            currentOnEdit()
+        }
+    }
     val canStep = !item.checked && !reordering && stepper != null && onStep != null
     Surface(color = MaterialTheme.colorScheme.surface) {
         Row(
@@ -163,20 +239,25 @@ fun ItemRow(
             modifier = Modifier
                 .fillMaxWidth()
                 .heightIn(min = 56.dp)
-                .combinedClickable(
-                    enabled = !reordering,
-                    onClick = onToggle,
-                    onLongClick = {
-                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                        onEdit()
-                    },
-                    onLongClickLabel = "Edit",
+                .then(
+                    if (reordering) Modifier
+                    else Modifier.pointerInput(edit) { detectTapGestures(onLongPress = { edit() }) }
                 )
+                // Merged, so TalkBack reads the row as one element with "Edit" as its long press.
+                .semantics(mergeDescendants = true) {
+                    if (!reordering) {
+                        onLongClick(label = "Edit") {
+                            edit()
+                            true
+                        }
+                    }
+                }
                 .padding(start = 4.dp, end = if (canStep || reordering) 4.dp else 16.dp),
         ) {
             Checkbox(
                 checked = item.checked,
                 onCheckedChange = if (reordering) null else { _ -> onToggle() },
+                modifier = if (reordering) Modifier else Modifier.semantics { contentDescription = item.title },
             )
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.Center) {
                 Row(verticalAlignment = Alignment.CenterVertically) {

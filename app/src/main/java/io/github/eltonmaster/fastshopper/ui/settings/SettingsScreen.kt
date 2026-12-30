@@ -68,6 +68,7 @@ fun SettingsScreen(
 ) {
     val themeMode by viewModel.themeMode.collectAsStateWithLifecycle()
     val autoClearDelay by viewModel.autoClearDelay.collectAsStateWithLifecycle()
+    val swipeToCheck by viewModel.swipeToCheck.collectAsStateWithLifecycle()
     val notifyChanges by viewModel.notifyChanges.collectAsStateWithLifecycle()
     val check by updateViewModel.check.collectAsStateWithLifecycle()
     val updateState by updateViewModel.state.collectAsStateWithLifecycle()
@@ -92,6 +93,11 @@ fun SettingsScreen(
         ) {
             SectionHeader("Appearance")
             ThemeChoice(selected = themeMode, onSelect = viewModel::setThemeMode)
+
+            HorizontalDivider(Modifier.padding(top = 8.dp))
+
+            SectionHeader("Gestures")
+            SwipeToCheckSetting(enabled = swipeToCheck, onChange = viewModel::setSwipeToCheck)
 
             HorizontalDivider(Modifier.padding(top = 8.dp))
 
@@ -123,6 +129,24 @@ private fun SectionHeader(title: String) {
         style = MaterialTheme.typography.titleSmall,
         color = MaterialTheme.colorScheme.primary,
         modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 24.dp, bottom = 8.dp),
+    )
+}
+
+/** Switch for the right swipe on the list; greyed out until loaded. */
+@Composable
+internal fun SwipeToCheckSetting(enabled: Boolean?, onChange: (Boolean) -> Unit) {
+    ListItem(
+        headlineContent = { Text("Swipe right to check off") },
+        supportingContent = { Text("Swiping left always deletes an item.") },
+        trailingContent = {
+            Switch(checked = enabled == true, onCheckedChange = null, enabled = enabled != null)
+        },
+        modifier = Modifier.toggleable(
+            value = enabled == true,
+            enabled = enabled != null,
+            role = Role.Switch,
+            onValueChange = onChange,
+        ),
     )
 }
 
