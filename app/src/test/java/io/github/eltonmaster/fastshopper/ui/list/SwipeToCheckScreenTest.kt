@@ -1,6 +1,7 @@
 package io.github.eltonmaster.fastshopper.ui.list
 
 import android.content.Context
+import androidx.activity.ComponentDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.geometry.Offset
@@ -32,6 +33,7 @@ import org.junit.rules.ExternalResource
 import org.junit.rules.TemporaryFolder
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.shadows.ShadowDialog
 import java.io.File
 
 /** Swiping on the real list screen, with a real (in-memory) database and settings file. */
@@ -133,6 +135,22 @@ class SwipeToCheckScreenTest {
         waitFor { isExplained() }
         assertEquals(true, isOn())
         assertEquals(false, isShown("Got it"))
+    }
+
+    @Test fun goingBackChangesNothingAndExplainsAgainNextTime() {
+        showScreen()
+        swipeRight()
+        waitForText("Got it")
+        compose.runOnIdle {
+            (ShadowDialog.getLatestDialog() as ComponentDialog).onBackPressedDispatcher.onBackPressed()
+        }
+        waitFor { !isShown("Got it") }
+        waitFor { compose.onNodeWithText("Milk").fetchSemanticsNode().positionInRoot.x == 0f }
+        assertEquals(listOf(false, true, false), listOf(isChecked(), isOn(), isExplained()))
+
+        swipeRight()
+        waitForText("Got it")
+        assertEquals(false, isChecked())
     }
 
     @Test fun turnOffLeavesTheItemAndStopsTheGesture() {
