@@ -20,7 +20,8 @@ object RemoteChanges {
      *   where everything is new to this phone and marking it all would be noise.
      * - A cached item is [CHANGED] when its `updatedAt` moved and its name, amount, unit, note or
      *   label differ. A check or uncheck alone doesn't count, or every shopping trip would light up
-     *   the whole list.
+     *   the whole list. Neither does merely losing its label: deleting a label in Mealie does that
+     *   to every item that had it.
      * - Your own changes are never marked: items in [ownItemIds] (queued or just sent from this
      *   phone) keep what they had, and so do items this phone created and never got back from the
      *   server yet (no `updatedAt`), because the app caches its own adds before syncing them.
@@ -59,5 +60,5 @@ object RemoteChanges {
             a.note.trim() != b.note.trim() ||
             a.quantity != b.quantity ||
             a.unitId != b.unitId ||
-            a.labelId != b.labelId
+            (b.labelId != null && a.labelId != b.labelId)
 }

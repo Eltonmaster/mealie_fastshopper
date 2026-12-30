@@ -27,6 +27,8 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.SerializationException
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.contentOrNull
 import retrofit2.HttpException
 import java.io.IOException
 import java.net.UnknownHostException
@@ -66,17 +68,26 @@ data class ListChanges(val listId: String, val listName: String, val items: List
 
 class NotConfiguredException : IllegalStateException("App is not connected to a Mealie server")
 
+/** Queued changes had to be sent before a label can be deleted, but couldn't be. */
+class UnsentChangesException(cause: Throwable? = null) : IllegalStateException(
+    "Your latest changes couldn't be sent to Mealie yet, so the label wasn't deleted. " +
+        "Check your connection and try again.",
+    cause,
+)
+
 class MealieRepository(
     private val settingsStore: SettingsStore,
     private val dao: ShoppingDao,
     private val scheduleSync: () -> Unit,
+    /** Stands in for the server in tests; by default the app connects with the saved login. */
+    private val apiOverride: MealieApi? = null,
 ) {
     private val apiLock = Mutex()
     private val syncLock = Mutex()
     private var cachedKey: Pair<String, String>? = null
     private var cachedApi: MealieApi? = null
 
-    private suspend fun api(): MealieApi = apiLock.withLock {
+    private suspend fun api(): MealieApi = apiOverride ?: apiLock.withLock {
         val settings = settingsStore.settings.first()
         val url = settings.serverUrl
         val token = settings.token
@@ -144,10 +155,16 @@ class MealieRepository(
         val fresh = System.currentTimeMillis() - catalogLoadedAt < CATALOG_MAX_AGE_MS
         if (!force && fresh && dao.foodCount() > 0) return@runCatching
         val api = api()
-        val foods = api.getFoods().items.map { FoodEntity(it.id, it.name, it.pluralName, it.labelId) }
-        val units = api.getUnits().items.map { UnitEntity(it.id, it.name, it.abbreviation, it.useAbbreviation) }
-        val labels = api.getLabels().items.map { LabelEntity(it.id, it.name, it.color) }
-        dao.replaceCatalog(foods, units, labels)
+        reloadLabels(
+            fetch = {
+                Triple(
+                    api.getFoods().items.map { FoodEntity(it.id, it.name, it.pluralName, it.labelId) },
+                    api.getUnits().items.map { UnitEntity(it.id, it.name, it.abbreviation, it.useAbbreviation) },
+                    api.fetchLabels(),
+                )
+            },
+            store = { (foods, units, labels) -> dao.replaceCatalog(foods, units, labels) },
+        )
         catalogLoadedAt = System.currentTimeMillis()
     }
 
@@ -158,7 +175,8 @@ class MealieRepository(
     suspend fun createLabel(name: String): Result<LabelEntity> = runCatching {
         val trimmed = name.trim()
         val created = api().createLabel(LabelCreate(name = trimmed))
-        LabelEntity(created.id, created.name.ifBlank { trimmed }, created.color).also { dao.upsertLabel(it) }
+        LabelEntity(created.id, created.name.ifBlank { trimmed }, created.color)
+            .also { label -> storeLabelChange { dao.upsertLabel(label) } }
     }
 
     private suspend fun recordHistory(foodId: String, unitId: String?, at: Long) {
@@ -193,7 +211,9 @@ class MealieRepository(
         val noteParts = mutableListOf<String>()
 
         newFoodName?.trim()?.takeIf { it.isNotEmpty() }?.let { name ->
-            runCatching { api().createFood(FoodCreate(name = name, labelId = labelId)) }
+            // Only a label that still exists; it may have been deleted since it was chosen.
+            val knownLabelId = labelId?.let { dao.label(it) }?.id
+            runCatching { api().createFood(FoodCreate(name = name, labelId = knownLabelId)) }
                 .onSuccess { created ->
                     food = FoodEntity(created.id, created.name.ifBlank { name }, created.pluralName, created.labelId)
                     dao.upsertFood(food!!)
@@ -517,6 +537,85 @@ class MealieRepository(
     /** How many items a list has on the server, checked ones included. */
     suspend fun listItemCount(listId: String): Result<Int> = runCatching {
         api().getShoppingList(listId).listItems.size
+    }
+
+    // ---- Editing labels ----------------------------------------------------------------------
+    // These need the server too, and run under the sync lock so a sync can't bring back the old
+    // label from a list it fetched just before.
+
+    private val labelsLock = Mutex()
+
+    /** Counts the label changes made on this phone, see [reloadLabels]. */
+    @Volatile private var labelChanges = 0
+
+    /** Caches a label change the server has accepted. */
+    private suspend fun storeLabelChange(store: suspend () -> Unit) = labelsLock.withLock {
+        labelChanges++
+        store()
+    }
+
+    /**
+     * Caches what [fetch] loads. If a label was created, changed or deleted here meanwhile, the
+     * answer may be from before that, so it's thrown away and fetched again.
+     */
+    private suspend fun <T> reloadLabels(fetch: suspend () -> T, store: suspend (T) -> Unit) {
+        while (true) {
+            val before = labelChanges
+            val fetched = fetch()
+            val stored = labelsLock.withLock {
+                (labelChanges == before).also { current -> if (current) store(fetched) }
+            }
+            if (stored) return
+        }
+    }
+
+    private suspend fun MealieApi.fetchLabels(): List<LabelEntity> =
+        getLabels().items.map { LabelEntity(it.id, it.name, it.color) }
+
+    /** Reloads only the labels. On failure the cached ones stay. */
+    suspend fun refreshLabels(): Result<Unit> = runCatching {
+        val api = api()
+        reloadLabels(fetch = { api.fetchLabels() }, store = { dao.replaceLabels(it) })
+    }
+
+    /**
+     * Changes a label's name, and its color unless [color] is null. Mealie's PUT needs fields the
+     * app doesn't store, so this fetches the label fresh and sends it back (see [LabelEdit.updated]).
+     */
+    suspend fun updateLabel(labelId: String, name: String, color: String?): Result<Unit> = runCatching {
+        syncLock.withLock {
+            val api = api()
+            val body = try {
+                LabelEdit.updated(api.getLabelJson(labelId), name, color)
+                    .also { api.updateLabel(labelId, it).close() }
+            } catch (e: HttpException) {
+                if (e.code() == 404) refreshLabels() // deleted elsewhere: drop it here too
+                throw e
+            }
+            val newColor = (body["color"] as? JsonPrimitive)?.contentOrNull
+            storeLabelChange { dao.updateLabel(labelId, name, newColor) }
+        }
+    }
+
+    /**
+     * Deletes a label in Mealie, then forgets it locally; items and foods stay without it. Queued
+     * changes go out first, so none that still names the label can reach Mealie after it's gone.
+     */
+    suspend fun deleteLabel(labelId: String): Result<Unit> = runCatching {
+        syncLock.withLock {
+            val sent = try {
+                flushLocked()
+            } catch (e: HttpException) {
+                throw UnsentChangesException(e)
+            }
+            if (!sent) throw UnsentChangesException()
+            try {
+                api().deleteLabel(labelId).close()
+            } catch (e: HttpException) {
+                if (e.code() != 404) throw e // already deleted elsewhere: just clean up
+            }
+            storeLabelChange { dao.forgetLabel(labelId) }
+        }
     }
 
     private companion object {

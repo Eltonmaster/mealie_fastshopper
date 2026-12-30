@@ -69,6 +69,25 @@ class RemoteChangesTest {
     @Test fun changedLabelIsChanged() =
         assertEquals(CHANGED, markOne(item(), item(labelId = "dairy", updatedAt = later)).remoteChange)
 
+    @Test fun otherLabelIsChanged() = assertEquals(
+        CHANGED,
+        markOne(item(labelId = "dairy"), item(labelId = "drinks", updatedAt = later)).remoteChange,
+    )
+
+    // Deleting a label in Mealie takes it off every item and moves their updatedAt.
+    @Test fun losingTheLabelIsNotAChange() =
+        assertNull(markOne(item(labelId = "dairy"), item(labelId = null, updatedAt = later)).remoteChange)
+
+    @Test fun losingTheLabelAndMoreIsChanged() = assertEquals(
+        CHANGED,
+        markOne(item(labelId = "dairy"), item(labelId = null, quantity = 2.0, updatedAt = later)).remoteChange,
+    )
+
+    @Test fun losingTheLabelKeepsAnExistingMarker() = assertEquals(
+        NEW,
+        markOne(item(labelId = "dairy", remoteChange = NEW), item(labelId = null, updatedAt = later)).remoteChange,
+    )
+
     @Test fun checkOnlyIsNotAChange() =
         assertNull(markOne(item(), item(checked = true, updatedAt = later)).remoteChange)
 

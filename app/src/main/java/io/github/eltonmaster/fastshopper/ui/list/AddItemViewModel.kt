@@ -155,7 +155,19 @@ class AddItemViewModel(
 
     init {
         viewModelScope.launch { repository.refreshCatalog() }
+        viewModelScope.launch { dropDeletedLabel() }
         if (editItemId != null) viewModelScope.launch { load(editItemId) }
+    }
+
+    /** Falls back to no label once the chosen one is deleted; one this phone never knew is kept. */
+    private suspend fun dropDeletedLabel() {
+        var known = emptySet<String>()
+        repository.observeLabels().collect { labels ->
+            val ids = labels.map { it.id }.toSet()
+            val deleted = known - ids
+            form.update { if (it.labelId != null && it.labelId in deleted) it.copy(labelId = null) else it }
+            known = ids
+        }
     }
 
     private suspend fun load(itemId: String) {

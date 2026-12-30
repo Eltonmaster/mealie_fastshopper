@@ -175,8 +175,63 @@ abstract class ShoppingDao {
         insertFoods(foods)
         deleteUnits()
         insertUnits(units)
+        storeLabels(labels)
+    }
+
+    // ---- Labels ------------------------------------------------------------------------------
+
+    @Query("SELECT id FROM labels")
+    protected abstract suspend fun labelIds(): List<String>
+
+    @Query("UPDATE labels SET name = :name, color = :color WHERE id = :labelId")
+    protected abstract suspend fun setLabel(labelId: String, name: String, color: String?)
+
+    @Query("UPDATE label_order SET name = :name WHERE labelId = :labelId")
+    protected abstract suspend fun setLabelOrderName(labelId: String, name: String)
+
+    @Query("UPDATE items SET labelName = :name WHERE labelId = :labelId")
+    protected abstract suspend fun setItemLabelName(labelId: String, name: String)
+
+    @Query("DELETE FROM labels WHERE id = :labelId")
+    protected abstract suspend fun deleteLabelRow(labelId: String)
+
+    @Query("DELETE FROM label_order WHERE labelId = :labelId")
+    protected abstract suspend fun deleteFromLabelOrder(labelId: String)
+
+    @Query("UPDATE items SET labelId = NULL, labelName = NULL WHERE labelId = :labelId")
+    protected abstract suspend fun removeLabelFromItems(labelId: String)
+
+    @Query("UPDATE foods SET labelId = NULL WHERE labelId = :labelId")
+    protected abstract suspend fun removeLabelFromFoods(labelId: String)
+
+    /** Replaces the labels with the server's; one that's gone there is forgotten like in [forgetLabel]. */
+    @Transaction
+    open suspend fun replaceLabels(labels: List<LabelEntity>) = storeLabels(labels)
+
+    private suspend fun storeLabels(labels: List<LabelEntity>) {
+        val gone = labelIds() - labels.map { it.id }.toSet()
+        gone.forEach { clearLabel(it) }
         deleteLabels()
         insertLabels(labels)
+    }
+
+    /** Changes a label everywhere it's cached, so section headers follow without a sync. */
+    @Transaction
+    open suspend fun updateLabel(labelId: String, name: String, color: String?) {
+        setLabel(labelId, name, color)
+        setLabelOrderName(labelId, name)
+        setItemLabelName(labelId, name)
+    }
+
+    /** Removes a deleted label from the cache; its items (queued changes included) and foods stay. */
+    @Transaction
+    open suspend fun forgetLabel(labelId: String) = clearLabel(labelId)
+
+    private suspend fun clearLabel(labelId: String) {
+        deleteLabelRow(labelId)
+        deleteFromLabelOrder(labelId)
+        removeLabelFromItems(labelId)
+        removeLabelFromFoods(labelId)
     }
 
     // ---- Container history -------------------------------------------------------------------

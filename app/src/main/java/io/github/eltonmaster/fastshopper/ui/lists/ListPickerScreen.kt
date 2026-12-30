@@ -15,6 +15,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Label
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
@@ -69,6 +70,7 @@ fun ListPickerScreen(
     onOpenList: (String) -> Unit,
     onSignedOut: () -> Unit,
     onOpenSettings: () -> Unit,
+    onOpenLabels: () -> Unit,
     viewModel: ListPickerViewModel = viewModel(
         factory = appViewModelFactory { ListPickerViewModel(it.repository, it.settingsStore) }
     ),
@@ -89,6 +91,14 @@ fun ListPickerScreen(
                             Icon(Icons.Filled.MoreVert, contentDescription = "More")
                         }
                         DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                            DropdownMenuItem(
+                                text = { Text("Edit labels") },
+                                leadingIcon = { Icon(Icons.AutoMirrored.Filled.Label, contentDescription = null) },
+                                onClick = {
+                                    menuOpen = false
+                                    onOpenLabels()
+                                },
+                            )
                             DropdownMenuItem(
                                 text = { Text("Settings") },
                                 leadingIcon = { Icon(Icons.Filled.Settings, contentDescription = null) },
