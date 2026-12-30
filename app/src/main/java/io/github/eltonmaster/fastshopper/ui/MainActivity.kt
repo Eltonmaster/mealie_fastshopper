@@ -33,6 +33,7 @@ import androidx.navigation.navArgument
 import io.github.eltonmaster.fastshopper.FastShopperApp
 import io.github.eltonmaster.fastshopper.data.SettingsStore
 import io.github.eltonmaster.fastshopper.data.ThemeMode
+import io.github.eltonmaster.fastshopper.ui.labels.LabelsScreen
 import io.github.eltonmaster.fastshopper.ui.list.ShoppingListScreen
 import io.github.eltonmaster.fastshopper.ui.lists.ListPickerScreen
 import io.github.eltonmaster.fastshopper.ui.settings.SettingsScreen
@@ -49,6 +50,7 @@ object Routes {
     const val LISTS = "lists"
     const val LIST = "list/{listId}"
     const val SETTINGS = "settings"
+    const val LABELS = "labels"
     fun list(id: String) = "list/$id"
 }
 
@@ -171,6 +173,7 @@ private fun AppNavHost(
             ListPickerScreen(
                 onOpenList = { id -> navController.navigate(Routes.list(id)) },
                 onOpenSettings = { navController.navigate(Routes.SETTINGS) { launchSingleTop = true } },
+                onOpenLabels = { navController.navigate(Routes.LABELS) { launchSingleTop = true } },
                 onSignedOut = {
                     navController.navigate(Routes.SETUP) {
                         popUpTo(navController.graph.id) { inclusive = true }
@@ -195,6 +198,9 @@ private fun AppNavHost(
                     }
                 },
             )
+        }
+        composable(Routes.LABELS) {
+            LabelsScreen(onBack = dropUnlessResumed { navController.popBackStack() })
         }
         composable(Routes.SETTINGS) {
             SettingsScreen(

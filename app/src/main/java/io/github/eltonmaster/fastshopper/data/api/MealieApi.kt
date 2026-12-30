@@ -52,6 +52,17 @@ interface MealieApi {
     @POST("api/groups/labels")
     suspend fun createLabel(@Body label: LabelCreate): LabelRef
 
+    /** The label exactly as Mealie returns it, so an update can send every field back. */
+    @GET("api/groups/labels/{id}")
+    suspend fun getLabelJson(@Path("id") id: String): JsonObject
+
+    /** Replaces the whole label. Build the body with [io.github.eltonmaster.fastshopper.data.LabelEdit.updated]. */
+    @PUT("api/groups/labels/{id}")
+    suspend fun updateLabel(@Path("id") id: String, @Body label: JsonObject): ResponseBody
+
+    @DELETE("api/groups/labels/{id}")
+    suspend fun deleteLabel(@Path("id") id: String): ResponseBody
+
     @POST("api/households/shopping/items")
     suspend fun createItem(@Body item: ItemWrite): ResponseBody
 

@@ -47,6 +47,8 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import io.github.eltonmaster.fastshopper.ui.appViewModelFactory
+import io.github.eltonmaster.fastshopper.ui.labels.LabelEditDialogs
+import io.github.eltonmaster.fastshopper.ui.labels.LabelEditViewModel
 
 /** Opens the sheet to edit an existing item. [session] makes every opening start fresh. */
 @Composable
@@ -76,6 +78,9 @@ fun AddItemSheet(
     listName: String,
     onDismiss: () -> Unit,
     onMessage: (String) -> Unit,
+    labelEditor: LabelEditViewModel = viewModel(
+        factory = appViewModelFactory { LabelEditViewModel(it.repository) },
+    ),
     viewModel: AddItemViewModel = viewModel(
         key = "add-$listId",
         factory = appViewModelFactory { AddItemViewModel(listId, it.repository) },
@@ -88,6 +93,10 @@ fun AddItemSheet(
 
     // Adding starts typing right away; editing usually changes something other than the name.
     LaunchedEffect(Unit) { if (!viewModel.isEdit) nameFocus.requestFocus() }
+
+    // The catalog is reloaded only once a day, so a food could still suggest a label that was
+    // deleted on another phone since.
+    LaunchedEffect(Unit) { labelEditor.refresh() }
 
     if (state.missing) {
         LaunchedEffect(Unit) {
@@ -211,11 +220,15 @@ fun AddItemSheet(
 
             // Label
             AssistChip(
-                onClick = { labelMenuOpen = true },
+                onClick = {
+                    labelEditor.dismiss()
+                    labelMenuOpen = true
+                },
                 label = { Text("Label: " + (state.labelName ?: "none")) },
                 trailingIcon = { Icon(Icons.Filled.ArrowDropDown, contentDescription = null) },
             )
             if (labelMenuOpen) {
+                LaunchedEffect(Unit) { labelEditor.refresh() }
                 LabelPickerDialog(
                     labels = state.labels,
                     selectedId = state.labelId,
@@ -227,11 +240,13 @@ fun AddItemSheet(
                         viewModel.pickLabel(id)
                     },
                     onCreate = { name -> viewModel.createLabel(name) { labelMenuOpen = false } },
+                    onEdit = labelEditor::edit,
                     onDismiss = {
                         labelMenuOpen = false
                         viewModel.clearLabelError()
                     },
                 )
+                LabelEditDialogs(labelEditor)
             }
 
             Button(

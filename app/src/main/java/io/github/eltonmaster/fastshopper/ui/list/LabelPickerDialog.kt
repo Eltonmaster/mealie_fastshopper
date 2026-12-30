@@ -1,7 +1,7 @@
 package io.github.eltonmaster.fastshopper.ui.list
 
-import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -12,7 +12,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
@@ -34,7 +33,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
@@ -42,10 +40,12 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import io.github.eltonmaster.fastshopper.data.LabelPick
 import io.github.eltonmaster.fastshopper.data.db.LabelEntity
+import io.github.eltonmaster.fastshopper.ui.labels.ColorDot
 
 /**
  * Searchable, scrollable label list with "No label" and an option to create a new label.
  * Replaces a dropdown that ran off the bottom of the screen with many labels.
+ * A tap picks a label, a long press opens it for editing.
  */
 @Composable
 fun LabelPickerDialog(
@@ -55,6 +55,7 @@ fun LabelPickerDialog(
     error: String?,
     onPick: (String?) -> Unit,
     onCreate: (String) -> Unit,
+    onEdit: (LabelEntity) -> Unit,
     onDismiss: () -> Unit,
 ) {
     var query by rememberSaveable { mutableStateOf("") }
@@ -91,6 +92,14 @@ fun LabelPickerDialog(
                     }),
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp),
                 )
+                if (labels.isNotEmpty()) {
+                    Text(
+                        "Long press a label to edit it.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(horizontal = 24.dp),
+                    )
+                }
                 if (error != null) {
                     Text(
                         error,
@@ -136,6 +145,7 @@ fun LabelPickerDialog(
                             enabled = !creating,
                             leading = { ColorDot(label.color) },
                             onClick = { onPick(label.id) },
+                            onEdit = { onEdit(label) },
                         )
                     }
                 }
@@ -148,6 +158,8 @@ fun LabelPickerDialog(
     }
 }
 
+/** [onEdit] is null for rows that aren't a label. */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun PickerRow(
     text: String,
@@ -155,6 +167,7 @@ private fun PickerRow(
     enabled: Boolean,
     leading: @Composable () -> Unit,
     onClick: () -> Unit,
+    onEdit: (() -> Unit)? = null,
 ) {
     Row(
         verticalAlignment = Alignment.CenterVertically,
@@ -162,7 +175,13 @@ private fun PickerRow(
         modifier = Modifier
             .fillMaxWidth()
             .heightIn(min = 48.dp)
-            .clickable(enabled = enabled, onClick = onClick)
+            .combinedClickable(
+                enabled = enabled,
+                onClick = onClick,
+                onLongClick = onEdit,
+                onLongClickLabel = if (onEdit != null) "Edit" else null,
+                hapticFeedbackEnabled = true,
+            )
             .padding(horizontal = 24.dp),
     ) {
         Box(Modifier.size(20.dp), contentAlignment = Alignment.Center) { leading() }
@@ -173,22 +192,5 @@ private fun PickerRow(
             modifier = Modifier.weight(1f),
         )
         if (selected) Icon(Icons.Filled.Check, contentDescription = "Selected")
-    }
-}
-
-@Composable
-private fun ColorDot(hex: String?) {
-    val color = remember(hex) { parseColor(hex) } ?: MaterialTheme.colorScheme.outlineVariant
-    Box(Modifier.size(12.dp).background(color, CircleShape))
-}
-
-/** Mealie stores label colors as "#RRGGBB" (sometimes "#RRGGBBAA"). */
-private fun parseColor(hex: String?): Color? {
-    val digits = hex?.trim()?.removePrefix("#") ?: return null
-    val value = digits.toLongOrNull(16) ?: return null
-    return when (digits.length) {
-        6 -> Color(0xFF000000 or value)
-        8 -> Color(((value and 0xFF) shl 24) or (value ushr 8))
-        else -> null
     }
 }
