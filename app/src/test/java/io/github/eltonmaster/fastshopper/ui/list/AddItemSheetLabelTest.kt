@@ -23,7 +23,8 @@ import org.robolectric.annotation.Config
 
 /** Editing labels from the label picker of the sheet, with real view models and a fake server. */
 @RunWith(RobolectricTestRunner::class)
-@Config(qualifiers = "w411dp-h891dp")
+// Tall enough for the dialogs; a wider screen makes text fields in dialogs hang (robolectric#8460).
+@Config(qualifiers = "h891dp")
 class AddItemSheetLabelTest {
     @get:Rule(order = 0) val env = LabelTestEnv()
     @get:Rule(order = 1) val compose = createComposeRule()

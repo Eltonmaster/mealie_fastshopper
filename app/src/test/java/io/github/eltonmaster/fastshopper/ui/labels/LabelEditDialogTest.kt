@@ -24,7 +24,8 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
-@Config(qualifiers = "w411dp-h891dp")
+// Tall enough for the dialogs; a wider screen makes text fields in dialogs hang (robolectric#8460).
+@Config(qualifiers = "h891dp")
 class LabelEditDialogTest {
     @get:Rule val compose = createComposeRule()
 
